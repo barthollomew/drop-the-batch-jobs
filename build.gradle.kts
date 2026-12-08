@@ -32,6 +32,28 @@ tasks.test {
     }
 }
 
+val demoJar by tasks.registering(Jar::class) {
+    archiveFileName.set("nope-demo.jar")
+    duplicatesStrategy = DuplicatesStrategy.EXCLUDE
+    manifest {
+        attributes["Main-Class"] = "com.nope.NopeDemoServer"
+    }
+    from(sourceSets.main.get().output)
+    from({
+        configurations.runtimeClasspath.get()
+            .filter { it.name.endsWith(".jar") }
+            .map { zipTree(it) }
+    })
+}
+
+tasks.assemble {
+    dependsOn(demoJar)
+}
+
+tasks.register("stage") {
+    dependsOn(tasks.assemble)
+}
+
 jmh {
     warmupIterations.set(10)
     iterations.set(10)

@@ -1,0 +1,311 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>drop-the-batch-jobs | Adaptive Load Shedding Demo</title>
+<style>
+  :root {
+    --bg: #0d1117;
+    --panel: #161b22;
+    --border: #30363d;
+    --text: #e6edf3;
+    --muted: #8b949e;
+    --green: #3fb950;
+    --amber: #d29922;
+    --red: #f85149;
+    --blue: #58a6ff;
+  }
+  * { box-sizing: border-box; }
+  body {
+    margin: 0;
+    padding: 24px;
+    background: var(--bg);
+    color: var(--text);
+    font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+    line-height: 1.5;
+  }
+  .wrap { max-width: 960px; margin: 0 auto; }
+  header {
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    gap: 16px;
+    flex-wrap: wrap;
+    margin-bottom: 12px;
+  }
+  h1 { margin: 0; font-size: 1.5rem; font-family: ui-monospace, SFMono-Regular, Menlo, monospace; }
+  .pill {
+    font-size: 0.8rem;
+    padding: 4px 10px;
+    border-radius: 999px;
+    border: 1px solid var(--border);
+    color: var(--green);
+    background: rgba(63, 185, 80, 0.12);
+  }
+  .subtitle { color: var(--muted); margin: 0 0 20px; font-size: 0.95rem; }
+  .controls {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 10px;
+    margin-bottom: 20px;
+  }
+  button {
+    cursor: pointer;
+    border: 1px solid var(--border);
+    background: var(--panel);
+    color: var(--text);
+    padding: 10px 16px;
+    border-radius: 8px;
+    font-size: 0.9rem;
+    font-weight: 600;
+  }
+  button:hover:not(:disabled) { border-color: var(--blue); }
+  button:disabled { opacity: 0.55; cursor: not-allowed; }
+  .btn-primary {
+    background: #238636;
+    border-color: #2ea043;
+    color: #fff;
+  }
+  .btn-primary:hover:not(:disabled) { background: #2ea043; border-color: #3fb950; }
+  .grid-3 {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(240px, 1fr));
+    gap: 14px;
+    margin-bottom: 20px;
+  }
+  .grid-metrics {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(150px, 1fr));
+    gap: 10px;
+    margin-bottom: 20px;
+  }
+  .card {
+    background: var(--panel);
+    border: 1px solid var(--border);
+    border-radius: 10px;
+    padding: 16px;
+  }
+  .tier-head {
+    display: flex;
+    justify-content: space-between;
+    align-items: baseline;
+    margin-bottom: 8px;
+  }
+  .tier-name { font-weight: 700; font-family: ui-monospace, SFMono-Regular, Menlo, monospace; }
+  .tier-crit { color: var(--green); }
+  .tier-std { color: var(--amber); }
+  .tier-bg { color: var(--red); }
+  .bar {
+    height: 10px;
+    background: #21262d;
+    border-radius: 999px;
+    overflow: hidden;
+    display: flex;
+    margin: 10px 0;
+  }
+  .bar-ok { background: var(--green); transition: width 0.25s ease; }
+  .bar-shed { background: var(--red); transition: width 0.25s ease; }
+  .tier-stats {
+    display: flex;
+    justify-content: space-between;
+    font-size: 0.85rem;
+    color: var(--muted);
+    font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+  }
+  .metric-label { font-size: 0.78rem; color: var(--muted); margin-bottom: 4px; }
+  .metric-val { font-size: 1.25rem; font-weight: 700; font-family: ui-monospace, SFMono-Regular, Menlo, monospace; }
+  .log {
+    background: var(--panel);
+    border: 1px solid var(--border);
+    border-radius: 10px;
+    padding: 14px 16px;
+    font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+    font-size: 0.82rem;
+  }
+  .log-title { font-family: inherit; font-weight: 700; margin: 0 0 8px; color: var(--muted); }
+  .log-rows { display: flex; flex-direction: column; gap: 4px; max-height: 180px; overflow-y: auto; }
+  .ok { color: var(--green); }
+  .err { color: var(--red); }
+  .muted { color: var(--muted); }
+</style>
+</head>
+<body>
+<div class="wrap">
+  <header>
+    <h1>drop-the-batch-jobs</h1>
+    <span class="pill" id="statusPill">Ready</span>
+  </header>
+  <p class="subtitle">
+    Adaptive load shedding for Java 21 (CoDel + Little's Law concurrency limiter + priority queues).
+    Trigger a traffic spike to watch BACKGROUND and STANDARD shed with HTTP 503 while CRITICAL stays fast.
+  </p>
+
+  <div class="controls">
+    <button id="spikeBtn" class="btn-primary">Trigger Traffic Spike (105 reqs)</button>
+    <button onclick="sendSingle('critical')">Send Critical</button>
+    <button onclick="sendSingle('standard')">Send Standard</button>
+    <button onclick="sendSingle('background')">Send Background</button>
+  </div>
+
+  <div class="grid-3">
+    <div class="card">
+      <div class="tier-head">
+        <span class="tier-name tier-crit">CRITICAL</span>
+        <span class="muted" id="critRate">0% ok</span>
+      </div>
+      <div class="bar">
+        <div class="bar-ok" id="critOkBar" style="width:0%"></div>
+        <div class="bar-shed" id="critShedBar" style="width:0%"></div>
+      </div>
+      <div class="tier-stats">
+        <span>200: <strong id="critOk">0</strong></span>
+        <span>503: <strong id="critShed">0</strong></span>
+        <span>avg: <strong id="critAvg">0.0</strong>ms</span>
+      </div>
+    </div>
+
+    <div class="card">
+      <div class="tier-head">
+        <span class="tier-name tier-std">STANDARD</span>
+        <span class="muted" id="stdRate">0% ok</span>
+      </div>
+      <div class="bar">
+        <div class="bar-ok" id="stdOkBar" style="width:0%"></div>
+        <div class="bar-shed" id="stdShedBar" style="width:0%"></div>
+      </div>
+      <div class="tier-stats">
+        <span>200: <strong id="stdOk">0</strong></span>
+        <span>503: <strong id="stdShed">0</strong></span>
+        <span>avg: <strong id="stdAvg">0.0</strong>ms</span>
+      </div>
+    </div>
+
+    <div class="card">
+      <div class="tier-head">
+        <span class="tier-name tier-bg">BACKGROUND</span>
+        <span class="muted" id="bgRate">0% ok</span>
+      </div>
+      <div class="bar">
+        <div class="bar-ok" id="bgOkBar" style="width:0%"></div>
+        <div class="bar-shed" id="bgShedBar" style="width:0%"></div>
+      </div>
+      <div class="tier-stats">
+        <span>200: <strong id="bgOk">0</strong></span>
+        <span>503: <strong id="bgShed">0</strong></span>
+        <span>avg: <strong id="bgAvg">0.0</strong>ms</span>
+      </div>
+    </div>
+  </div>
+
+  <div class="grid-metrics">
+    <div class="card"><div class="metric-label">Accepted</div><div class="metric-val ok" id="mAccepted">0</div></div>
+    <div class="card"><div class="metric-label">Rejected (503)</div><div class="metric-val err" id="mRejected">0</div></div>
+    <div class="card"><div class="metric-label">Shed Background</div><div class="metric-val" id="mShedBg">0</div></div>
+    <div class="card"><div class="metric-label">Shed Standard</div><div class="metric-val" id="mShedStd">0</div></div>
+    <div class="card"><div class="metric-label">Shed Critical</div><div class="metric-val" id="mShedCrit">0</div></div>
+    <div class="card"><div class="metric-label">Limit / Permits</div><div class="metric-val" id="mPermits">0 / 0</div></div>
+    <div class="card"><div class="metric-label">EMA Sojourn</div><div class="metric-val" id="mSojourn">0.00 ms</div></div>
+    <div class="card"><div class="metric-label">CoDel Dropping</div><div class="metric-val" id="mCodel">false</div></div>
+  </div>
+
+  <div class="log">
+    <div class="log-title">Event Log</div>
+    <div class="log-rows" id="logRows">
+      <div class="muted">Click "Trigger Traffic Spike" to run a live overload burst.</div>
+    </div>
+  </div>
+</div>
+
+<script>
+const $ = id => document.getElementById(id);
+
+function appendLog(text, cls) {
+  const rows = $('logRows');
+  if (rows.firstElementChild && rows.firstElementChild.classList.contains('muted')) {
+    rows.innerHTML = '';
+  }
+  const div = document.createElement('div');
+  div.className = cls || '';
+  const ts = new Date().toLocaleTimeString();
+  div.textContent = `[${ts}] ${text}`;
+  rows.prepend(div);
+  while (rows.children.length > 12) rows.removeChild(rows.lastChild);
+}
+
+function renderTier(prefix, data) {
+  const total = data.ok + data.shed;
+  const okPct = total ? Math.round((data.ok / total) * 100) : 0;
+  const shedPct = total ? 100 - okPct : 0;
+  $(prefix + 'Ok').textContent = data.ok;
+  $(prefix + 'Shed').textContent = data.shed;
+  $(prefix + 'Avg').textContent = data.avgMs.toFixed(1);
+  $(prefix + 'Rate').textContent = okPct + '% ok';
+  $(prefix + 'OkBar').style.width = okPct + '%';
+  $(prefix + 'ShedBar').style.width = shedPct + '%';
+}
+
+function renderMetrics(m) {
+  $('mAccepted').textContent = m.accepted;
+  $('mRejected').textContent = m.rejected;
+  $('mShedBg').textContent = m.shedBackground;
+  $('mShedStd').textContent = m.shedStandard;
+  $('mShedCrit').textContent = m.shedCritical;
+  $('mPermits').textContent = `${m.currentLimit} / ${m.availablePermits}`;
+  $('mSojourn').textContent = `${m.emaSojournMillis.toFixed(2)} ms`;
+  $('mCodel').textContent = String(m.codelDropping);
+}
+
+async function pollMetrics() {
+  try {
+    const resp = await fetch('/api/metrics');
+    if (resp.ok) renderMetrics(await resp.json());
+  } catch (_) {}
+}
+
+async function sendSingle(tier) {
+  const t0 = performance.now();
+  try {
+    const resp = await fetch('/api/work/' + tier);
+    const ms = (performance.now() - t0).toFixed(1);
+    appendLog(`${tier.toUpperCase()} -> HTTP ${resp.status} (${ms} ms)`, resp.ok ? 'ok' : 'err');
+    pollMetrics();
+  } catch (e) {
+    appendLog(`${tier.toUpperCase()} -> request failed`, 'err');
+  }
+}
+
+$('spikeBtn').addEventListener('click', async () => {
+  const btn = $('spikeBtn');
+  btn.disabled = true;
+  $('statusPill').textContent = 'Spike running...';
+  try {
+    const resp = await fetch('/api/spike?bg=60&std=30&crit=15', { method: 'POST' });
+    const data = await resp.json();
+    if (!resp.ok) {
+      appendLog(`Spike skipped: ${data.error || resp.status}`, 'err');
+      return;
+    }
+    renderTier('crit', data.critical);
+    renderTier('std', data.standard);
+    renderTier('bg', data.background);
+    renderMetrics(data.metrics);
+    appendLog(
+      `SPIKE done | CRIT ${data.critical.ok}/${data.critical.ok + data.critical.shed} (${data.critical.avgMs.toFixed(1)}ms) | ` +
+      `STD ${data.standard.ok}/${data.standard.ok + data.standard.shed} | ` +
+      `BG ${data.background.ok}/${data.background.ok + data.background.shed}`,
+      'ok'
+    );
+  } catch (e) {
+    appendLog('Spike request failed', 'err');
+  } finally {
+    btn.disabled = false;
+    $('statusPill').textContent = 'Ready';
+  }
+});
+
+pollMetrics();
+setInterval(pollMetrics, 1000);
+</script>
+</body>
+</html>

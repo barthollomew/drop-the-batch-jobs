@@ -32,6 +32,27 @@ Requires Java 21 or newer. No runtime dependencies.
 ./gradlew clean build
 ```
 
+## Live Demo
+
+`NopeDemoServer` wraps JDK `HttpServer` with `NopeHttpHandler` and serves an interactive dashboard at `/` so you can trigger a traffic spike and watch `BACKGROUND` and `STANDARD` requests shed with HTTP `503` while `CRITICAL` stays fast.
+
+Run locally:
+
+```bash
+./gradlew build
+java -jar build/libs/nope-demo.jar
+```
+
+Open `http://localhost:8080`. Set `PORT` to override the default port `8080`.
+
+Deploy to Heroku (Java 21 via `system.properties` and `Procfile`):
+
+```bash
+heroku create
+git push heroku main
+heroku open
+```
+
 ## Usage
 
 ### JDK HttpServer
@@ -116,7 +137,7 @@ CoDelDropping, CoDelDropCount
 ./gradlew test
 ```
 
-28 tests pass successfully.
+33 tests pass successfully.
 
 ## Design Notes
 
